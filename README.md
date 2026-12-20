@@ -25,11 +25,9 @@ GET	      /users	        Array of all users
 GET	      /users/:id	    One user, or 404 if not found
 GET	      /health	        Server status and uptime
 any	      anything else	    404 JSON error
-
-Method	    Route	       Response
 POST      /users         201 new user, or 400 validation error
 PUT       /users/:id     updated user, 400, or 404
-
+DELETE     /users/:id    409 DUPLICATE
 
 example error response:
 
@@ -43,3 +41,19 @@ json
     ]
   }
 }
+
+
+## Database setup
+
+This project uses SQLite. Build the database from scratch with:
+
+    npm install
+    npm run reset
+
+Or step by step:
+
+    npm run migrate   # applies the files in /migrations
+    npm run seed      # inserts sample users
+    npm start         # starts the server
+
+All SQL uses parameterised queries (`?` placeholders), never string concatenation.

@@ -1,17 +1,11 @@
 const express = require("express");
 const { z } = require("zod");
+const db = require("./db");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json()); // parses JSON request bodies
-
-// ---------- Sample data ----------
-let users = [
-  { id: 1, name: "Aman", email: "aman@example.com" },
-  { id: 2, name: "Riya", email: "riya@example.com" },
-];
-let nextId = 3;
+app.use(express.json());
 
 // ---------- Custom error class ----------
 class AppError extends Error {
@@ -48,7 +42,7 @@ function validateBody(schema) {
     if (!result.success) {
       return next(new AppError(400, "VALIDATION_ERROR", "Invalid request body", formatIssues(result.error)));
     }
-    req.body = result.data; // cleaned data
+    req.body = result.data;
     next();
   };
 }
@@ -64,6 +58,15 @@ function validateParams(schema) {
   };
 }
 
+// ---------- Prepared (parameterised) queries ----------
+const q = {
+  all: db.prepare("SELECT id, name, email, age FROM users ORDER BY id"),
+  byId: db.prepare("SELECT id, name, email, age FROM users WHERE id = ?"),
+  insert: db.prepare("INSERT INTO users (name, email, age) VALUES (?, ?, ?)"),
+  update: db.prepare("UPDATE users SET name = ?, email = ?, age = ? WHERE id = ?"),
+  remove: db.prepare("DELETE FROM users WHERE id = ?"),
+};
+
 // ---------- Routes ----------
 app.get("/", (req, res) => {
   res.json({ message: "Welcome to the API" });
@@ -74,50 +77,60 @@ app.get("/health", (req, res) => {
 });
 
 app.get("/users", (req, res) => {
-  res.json(users);
+  res.json(q.all.all());
 });
 
 app.get("/users/:id", validateParams(idSchema), (req, res, next) => {
-  const user = users.find((u) => u.id === req.validId);
+  const user = q.byId.get(req.validId);
   if (!user) return next(new AppError(404, "NOT_FOUND", "User not found"));
   res.json(user);
 });
 
 app.post("/users", validateBody(userSchema), (req, res) => {
-  const user = { id: nextId++, ...req.body };
-  users.push(user);
-  res.status(201).json(user);
+  const { name, email, age } = req.body;
+  const info = q.insert.run(name, email, age ?? null);
+  res.status(201).json(q.byId.get(info.lastInsertRowid));
 });
 
 app.put("/users/:id", validateParams(idSchema), validateBody(userSchema), (req, res, next) => {
-  const index = users.findIndex((u) => u.id === req.validId);
-  if (index === -1) return next(new AppError(404, "NOT_FOUND", "User not found"));
-  users[index] = { id: req.validId, ...req.body };
-  res.json(users[index]);
+  const { name, email, age } = req.body;
+  const info = q.update.run(name, email, age ?? null, req.validId);
+  if (info.changes === 0) return next(new AppError(404, "NOT_FOUND", "User not found"));
+  res.json(q.byId.get(req.validId));
 });
 
-// ---------- 404 handler (after all routes) ----------
+app.delete("/users/:id", validateParams(idSchema), (req, res, next) => {
+  const info = q.remove.run(req.validId);
+  if (info.changes === 0) return next(new AppError(404, "NOT_FOUND", "User not found"));
+  res.status(204).end();
+});
+
+// ---------- 404 handler ----------
 app.use((req, res, next) => {
   next(new AppError(404, "ROUTE_NOT_FOUND", `Route not found: ${req.method} ${req.originalUrl}`));
 });
 
-// ---------- Central error handler (must be LAST, with 4 arguments) ----------
+// ---------- Central error handler (LAST) ----------
 app.use((err, req, res, next) => {
-  // Broken JSON sent by the client
   if (err.type === "entity.parse.failed") {
     return res.status(400).json({
       error: { code: "INVALID_JSON", message: "Request body is not valid JSON" },
     });
   }
 
-  // Errors we created on purpose
+  // Duplicate email (UNIQUE constraint in the database)
+  if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
+    return res.status(409).json({
+      error: { code: "DUPLICATE", message: "A user with this email already exists" },
+    });
+  }
+
   if (err instanceof AppError) {
     const body = { code: err.code, message: err.message };
     if (err.details) body.details = err.details;
     return res.status(err.status).json({ error: body });
   }
 
-  // Anything unexpected: log it on the server, send a safe message to the client
   console.error(err);
   res.status(500).json({
     error: { code: "INTERNAL_ERROR", message: "Something went wrong on the server" },
