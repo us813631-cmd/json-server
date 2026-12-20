@@ -25,3 +25,21 @@ GET	      /users	        Array of all users
 GET	      /users/:id	    One user, or 404 if not found
 GET	      /health	        Server status and uptime
 any	      anything else	    404 JSON error
+
+Method	    Route	       Response
+POST      /users         201 new user, or 400 validation error
+PUT       /users/:id     updated user, 400, or 404
+
+
+example error response:
+
+json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request body",
+    "details": [
+      { "field": "email", "message": "Email must be a valid email address" }
+    ]
+  }
+}
